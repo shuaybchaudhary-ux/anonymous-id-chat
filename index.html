@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shueb Private Chat</title>
+  <style>
+    body { font-family: Arial; margin: 20px; background: #111; color: #eee; }
+    #yourId { font-size: 1.2em; color: #0f0; }
+    #chat { display: none; margin-top: 20px; }
+    ul { list-style: none; padding: 0; }
+    li { margin: 8px 0; padding: 10px; background: #222; border-radius: 8px; }
+    button { margin: 5px; padding: 8px 12px; cursor: pointer; }
+    #status { color: #ffcc00; margin: 10px 0; min-height: 20px; }
+    #settings { margin-top: 30px; padding: 15px; background: #1a1a1a; border-radius: 8px; }
+  </style>
+</head>
+<body>
+
+  <h1>Anonymous ID Chat</h1>
+  <p>Your Unique ID: <span id="yourId">Loading...</span></p>
+  <button onclick="generateOrLoadID()">Generate / Reload ID</button>
+
+  <hr>
+
+  <input id="searchId" placeholder="Enter friend's ID" style="padding:10px; width:280px;">
+  <button onclick="sendRequest()">Send Chat Request</button>
+
+  <div id="status"></div>
+
+  <div id="pendingRequests">
+    <h3>Pending Chat Requests</h3>
+    <ul id="requestList"></ul>
+  </div>
+
+  <button onclick="refreshRequests()">Refresh Pending Requests</button>
+
+  <div id="chat">
+    <h3>Chat Started!</h3>
+    <ul id="messages"></ul>
+    <input id="msgInput" placeholder="Type message..." style="width:80%; padding:10px;">
+    <button onclick="sendMessage()">Send</button>
+  </div>
+
+  <div id="settings">
+    <h3>Privacy Settings</h3>
+    <label>
+      <input type="checkbox" id="showConfirmationToggle">
+      Allow sender to see "Request sent successfully" confirmation
+    </label>
+    <p style="font-size:0.9em; color:#aaa;">(Default: Off – maximum privacy)</p>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io({
+      transports: ['websocket'],          // Force WebSocket (less polling issues)
+      reconnection: true,
+      reconnectionAttempts: 5
+    });
+
+    let myID = localStorage.getItem('myChatID');
+    let showConfirmation = false;
+
+    function generateOrLoadID() {
+      if (!myID) {
+        myID = crypto.randomUUID();
+        localStorage.setItem('myChatID', myID);
+      }
+      document.getElementById('yourId').textContent = myID;
+      socket.emit('register', myID);
+      console.log('Registered ID:', myID);
+      setTimeout(refreshRequests, 800);
+    }
+
+    function sendRequest() {
+      const target = document.getElementById('searchId').value.trim();
+      if (target && target !== myID) {
+        socket.emit('sendRequest', target);
+        document.getElementById('status').textContent = 'Request sent';
+        document.getElementById('searchId').value = '';
+      } else {
+        alert('Enter a valid different ID');
+      }
+    }
+
+    function sendMessage() {
+      const msg = document.getElementById('msgInput').value.trim();
+      if (msg) {
+        socket.emit('chatMessage', msg);
+        document.getElementById('msgInput').value = '';
+      }
+    }
+
+    function refreshRequests() {
+      socket.emit('getPendingRequests');
+    }
+
+    function updateRequestList(requests) {
+      const list = document.getElementById('requestList');
+      list.innerHTML = '';
+      if (requests.length === 0) {
+        list.innerHTML = '<li>No pending requests</li>';
+      } else {
+        requests.forEach(fromID => {
+          const li = document.createElement('li');
+          li.innerHTML = `
+            Request from: <strong>${fromID}</strong>
+            <button onclick="acceptRequest('${fromID}')">Accept</button>
+            <button onclick="rejectRequest('${fromID}')">Reject</button>
+          `;
+          list.appendChild(li);
+        });
+      }
+    }
+
+    function acceptRequest(requesterID) {
+      socket.emit('acceptRequest', requesterID);
+    }
+
+    function rejectRequest(requesterID) {
+      alert('Rejected (can add proper reject later)');
+    }
+
+    // Socket listeners
+    socket.on('connect', () => {
+      console.log('Socket connected → auto registering');
+      generateOrLoadID();
+    });
+
+    socket.on('newRequest', (data) => {
+      alert(`New chat request from ${data.from}!`);
+      refreshRequests();
+    });
+
+    socket.on('pendingRequestsList', (data) => {
+      updateRequestList(data.requests || []);
+    });
+
+    socket.on('chatStarted', (data) => {
+      document.getElementById('chat').style.display = 'block';
+      document.getElementById('status').textContent = `Now chatting with ${data.partner}`;
+    });
+
+    socket.on('message', (data) => {
+      const li = document.createElement('li');
+      li.textContent = `${data.from}: ${data.text}`;
+      document.getElementById('messages').appendChild(li);
+    });
+
+    socket.on('requestSent', (data) => {
+      if (!data.generic && data.success) {
+        document.getElementById('status').textContent = `Request successfully sent to ${data.to}`;
+      }
+      // else: keep generic "Request sent"
+    });
+
+    socket.on('yourSettings', (settings) => {
+      showConfirmation = settings.showConfirmation || false;
+      document.getElementById('showConfirmationToggle').checked = showConfirmation;
+    });
+
+    document.getElementById('showConfirmationToggle').addEventListener('change', (e) => {
+      showConfirmation = e.target.checked;
+      socket.emit('updateSetting', { showConfirmation });
+    });
+
+    // Initial load
+    window.addEventListener('load', generateOrLoadID);
+  </script>
+</body>
+</html>
